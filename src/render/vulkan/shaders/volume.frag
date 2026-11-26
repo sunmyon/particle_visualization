@@ -1,9 +1,11 @@
 #version 450
 
+#ifndef PARTICLE_VIS_WEBGPU
 layout(location = 0) in vec2 inNdc;
+#endif
 layout(location = 0) out vec4 outColor;
 
-layout(set = 0, binding = 7) uniform sampler2D colormapAtlas;
+const int STACK_MAX = 64;
 
 layout(set = 0, binding = 0) uniform VolumeParams {
   mat4 invProj;
@@ -20,6 +22,9 @@ layout(set = 0, binding = 0) uniform VolumeParams {
   vec4 tfCenter[4];
   vec4 tfWidth[4];
   vec4 tfAmp[4];
+#ifdef PARTICLE_VIS_WEBGPU
+  vec4 viewport;
+#endif
 } params;
 
 layout(set = 0, binding = 1, std430) readonly buffer VolumeNodeMin {
@@ -40,6 +45,15 @@ layout(set = 0, binding = 5, std430) readonly buffer VolumeCornerLo {
 layout(set = 0, binding = 6, std430) readonly buffer VolumeCornerHi {
   vec4 cornerHi[];
 } volumeCornerHi;
+
+#ifdef PARTICLE_VIS_WEBGPU
+// Keep declarations in binding order for wgpu-native 0.19 GLSL-to-MSL translation.
+layout(set = 0, binding = 7, std430) readonly buffer Palette {
+  vec4 colors[];
+} palette;
+#else
+layout(set = 0, binding = 7) uniform sampler2D colormapAtlas;
+#endif
 
 vec3 heat(float t)
 {
@@ -123,9 +137,18 @@ float transferSigma(float value)
 vec3 volumeColor(float value)
 {
   if (params.baseColorAndMode.w > 1.5) {
+#ifdef PARTICLE_VIS_WEBGPU
+    int start = params.colorControl.z;
+    int last = params.colorControl.w - 1;
+    float x = transferNorm(value) * float(last);
+    int i = int(floor(x));
+    return mix(palette.colors[start + i].rgb,
+               palette.colors[start + min(i + 1, last)].rgb, fract(x));
+#else
     float rows = max(float(params.colorControl.y), 1.0);
     float y = (float(max(params.colorControl.x, 0)) + 0.5) / rows;
     return texture(colormapAtlas, vec2(transferNorm(value), y)).rgb;
+#endif
   }
   if (params.baseColorAndMode.w > 0.5) {
     return heat(transferNorm(value));
@@ -183,12 +206,19 @@ void main()
     return;
   }
 
+#ifdef PARTICLE_VIS_WEBGPU
+  vec2 uv = (gl_FragCoord.xy - params.viewport.xy) / params.viewport.zw;
+  vec2 ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+#else
   vec2 ndc = vec2(inNdc.x, -inNdc.y);
+#endif
   vec4 pN = params.invProj * vec4(ndc, -1.0, 1.0);
   pN /= pN.w;
   vec3 ro = (params.invView * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
   vec3 rd = normalize((params.invView * vec4(vec3(pN), 0.0)).xyz);
-  vec3 invd = 1.0 / max(abs(rd), vec3(1.0e-30)) * sign(rd);
+  // A parallel ray inside a slab leaves that interval unbounded.
+  vec3 invd = mix(vec3(1.0), vec3(-1.0), lessThan(rd, vec3(0.0))) /
+              max(abs(rd), vec3(1.0e-30));
 
   vec3 rootMin = volumeNodeMin.nodeMin[root].xyz;
   vec3 rootMax = volumeNodeMax.nodeMax[root].xyz;
@@ -199,7 +229,6 @@ void main()
     return;
   }
 
-  const int STACK_MAX = 64;
   int stack[STACK_MAX];
   float t0s[STACK_MAX];
   float t1s[STACK_MAX];

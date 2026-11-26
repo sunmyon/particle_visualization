@@ -14,13 +14,14 @@ Backend-specific implementations should use the same data contract:
 
 - `src/projection/metal_projection_backend.mm`
 - `src/projection/vulkan_projection_backend.cpp`
+- `src/projection/webgpu_projection_backend.cpp`
 - `src/projection/opengl_projection_backend.cpp`
 
 The GUI flag `ProjectionMapParams::useGpuProjection` only asks for a GPU
 projection path. The concrete backend can be selected with:
 
 ```bash
-PARTICLE_VIS_PROJECTION_BACKEND=auto|metal|vulkan|opengl
+PARTICLE_VIS_PROJECTION_BACKEND=auto|metal|vulkan|webgpu|opengl
 ```
 
 If `PARTICLE_VIS_PROJECTION_BACKEND` is unset, projection follows
@@ -46,9 +47,23 @@ projection.
   target is useful on platforms where a second Vulkan instance can be created;
   on macOS the GUI path is the meaningful test because it reuses the window
   context.
+- WebGPU: uses the active render device in the GUI or creates a headless device
+  for standalone batch projection. SPH bins projected particle footprints into
+  8×8 tiles on the CPU. One GPU invocation per pixel accumulates the overlapping
+  cubic kernels in floating point. Voronoi uses the same seed rule, 3D jump
+  flooding, weighted integration and opacity shaders as Vulkan. Label buffers
+  stay on the device when quantities or transfer functions change. Requests
+  that exceed the adapter's storage limits use the existing CPU fallback.
 - OpenGL: intentionally disabled for now. The window path requests OpenGL 3.3,
   while projection compute would need OpenGL 4.3 compute shaders plus reliable
   float atomic accumulation. macOS OpenGL cannot provide that path.
+
+For standalone WebGPU batch jobs, set `PARTICLE_VIS_PROJECTION_BACKEND=webgpu`
+and `projection.useGpuProjection` to `true`. Use `projection.voronoi=false`
+for SPH. With `projection.voronoi=true`, `projection.voronoiMode=0` selects
+weighted integration and `1` selects opacity compositing. Opacity components
+in `projection.voronoiTfComponents` accept `type`, `center`, `width`,
+`amplitude` and `logDomain`, as in the GUI transfer function.
 
 ## Current Vulkan Notes
 
@@ -69,7 +84,7 @@ projection.
 
 ## SPH-like Projection
 
-The SPH-like projection path matches the CPU/Metal compute logic:
+The Metal and Vulkan SPH-like kernels use the following scatter algorithm:
 
 - One compute invocation per particle.
 - Compute the affected pixel range from `hsml`.

@@ -13,6 +13,10 @@
 #include "platform/vulkan_context.h"
 #endif
 
+#ifdef PARTICLE_VIS_ENABLE_WEBGPU_BACKEND
+#include "platform/webgpu_context.h"
+#endif
+
 #include <cstdlib>
 #include <algorithm>
 #include <iostream>
@@ -54,6 +58,16 @@ int EnvInt(const char* name, int fallback)
 
 std::unique_ptr<GraphicsContext> CreateSelectedGraphicsContext()
 {
+  const char* backend = std::getenv("PARTICLE_VIS_RENDER_BACKEND");
+  if (backend && ParseRenderBackendKind(backend, RenderBackendKind::OpenGL) ==
+                   RenderBackendKind::WebGPU) {
+#ifdef PARTICLE_VIS_ENABLE_WEBGPU_BACKEND
+    return std::make_unique<WebGPUContext>();
+#else
+    std::cerr << "Rebuild with PARTICLE_VIS_ENABLE_WEBGPU_RENDER_BACKEND=ON to use WebGPU.\n";
+    return nullptr;
+#endif
+  }
 #ifdef PARTICLE_VIS_ENABLE_METAL_BACKEND
   if (WantsMetalPlatform()) {
     return CreateMetalGraphicsContext();
@@ -154,6 +168,11 @@ bool PlatformSession::init(AppState& app, CallbackContext& callbackCtx)
 #ifndef PARTICLE_VIS_HEADLESS_ONLY
   if (window_.hasWindow()) {
     AttachAppCallbacks(window_, callbackCtx);
+#ifdef PARTICLE_VIS_ENABLE_WEBGPU_BACKEND
+    if (auto* webgpu = dynamic_cast<WebGPUContext*>(graphics_.get())) {
+      imguiBackend = CreateWebGPUImGuiBackend(window_.nativeWindowHandle(), *webgpu);
+    } else
+#endif
 #ifdef PARTICLE_VIS_ENABLE_METAL_BACKEND
     if (auto* metal = dynamic_cast<MetalContext*>(graphics_.get())) {
       imguiBackend =
@@ -171,6 +190,11 @@ bool PlatformSession::init(AppState& app, CallbackContext& callbackCtx)
       CreateGlfwOpenGLImGuiBackend(window_.nativeWindowHandle());
     }
   } else {
+#endif
+#ifdef PARTICLE_VIS_ENABLE_WEBGPU_BACKEND
+    if (auto* webgpu = dynamic_cast<WebGPUContext*>(graphics_.get())) {
+      imguiBackend = CreateWebGPUImGuiBackend({}, *webgpu);
+    } else
 #endif
 #ifdef PARTICLE_VIS_ENABLE_METAL_BACKEND
     if (auto* metal = dynamic_cast<MetalContext*>(graphics_.get())) {
@@ -200,7 +224,10 @@ bool PlatformSession::init(AppState& app, CallbackContext& callbackCtx)
     shutdown();
     return false;
   }
-  InitImGuiContext(std::move(imguiBackend));
+  if (!InitImGuiContext(std::move(imguiBackend))) {
+    shutdown();
+    return false;
+  }
   imguiInitialized_ = true;
 
 #ifndef NONATIVEFILEDIALOG
@@ -242,6 +269,11 @@ IFramePresenter& PlatformSession::presenter()
 
 std::unique_ptr<RenderBackend> PlatformSession::createRenderBackend()
 {
+#ifdef PARTICLE_VIS_ENABLE_WEBGPU_BACKEND
+  if (auto* webgpu = dynamic_cast<WebGPUContext*>(graphics_.get())) {
+    return CreateWebGPURenderBackend(*webgpu);
+  }
+#endif
 #ifdef PARTICLE_VIS_ENABLE_METAL_BACKEND
   if (auto* metal = dynamic_cast<MetalContext*>(graphics_.get())) {
     return CreateMetalRenderBackend(*metal);
@@ -254,6 +286,13 @@ std::unique_ptr<RenderBackend> PlatformSession::createRenderBackend()
 #endif
   return nullptr;
 }
+
+#ifdef PARTICLE_VIS_ENABLE_WEBGPU_BACKEND
+WebGPUContext* PlatformSession::webgpuContext()
+{
+  return dynamic_cast<WebGPUContext*>(graphics_.get());
+}
+#endif
 
 VulkanContext* PlatformSession::vulkanContext()
 {

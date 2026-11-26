@@ -1,0 +1,10 @@
+#pragma once
+
+namespace webgpu_shader {
+inline constexpr char particleLod[] = R"WGSL(@particle_lod_shader@)WGSL";
+inline constexpr char volume[] = R"GLSL(@volume_shader@)GLSL";
+inline constexpr char flood[] = R"GLSL(@flood_shader@)GLSL";
+inline constexpr char integrate[] = R"GLSL(@integrate_shader@)GLSL";
+inline constexpr char opacity[] = R"GLSL(@opacity_shader@)GLSL";
+inline constexpr char sph[] = R"WGSL(@sph_shader@)WGSL";
+}

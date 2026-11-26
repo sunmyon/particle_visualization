@@ -12,6 +12,7 @@ struct AppState;
 struct CallbackContext;
 class RenderBackend;
 class VulkanContext;
+class WebGPUContext;
 
 class PlatformSession {
 public:
@@ -28,6 +29,9 @@ public:
   IFramePresenter& presenter();
   std::unique_ptr<RenderBackend> createRenderBackend();
   VulkanContext* vulkanContext();
+#ifdef PARTICLE_VIS_ENABLE_WEBGPU_BACKEND
+  WebGPUContext* webgpuContext();
+#endif
 
 private:
   WindowContext window_;

@@ -34,7 +34,11 @@ std::unique_ptr<ImGuiBackend> CreateGlfwMetalImGuiBackend(
   NativeWindowHandle window,
   MetalContext& context);
 
-void InitImGuiContext(std::unique_ptr<ImGuiBackend> backend);
+class WebGPUContext;
+std::unique_ptr<ImGuiBackend> CreateWebGPUImGuiBackend(
+  NativeWindowHandle window, WebGPUContext& context);
+
+bool InitImGuiContext(std::unique_ptr<ImGuiBackend> backend);
 bool BeginImGuiFrame(int width, int height);
 void EndImGuiFrame();
 void ShutdownImGuiContext();

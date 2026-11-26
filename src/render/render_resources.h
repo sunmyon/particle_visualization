@@ -81,6 +81,8 @@ struct RenderSceneData {
   glm::vec3 particleLodFocus{0.0f};
   double particleLodLastProxyBuildTime = -1.0;
   bool particleLodProxyRebuildPending = false;
+  // Topology and ordered particle data change independently of CPU proxy settings.
+  RenderSceneVersion particleLodTreeVersion = 1;
   RenderSceneVersion particleLodVersion = 1;
 
   std::vector<float> velocityInstances;

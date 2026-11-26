@@ -154,6 +154,9 @@ void ApplyVolumeJson(const json& obj,
   render.skipEpsilon = obj.value("skipEpsilon", 1.0e-4f);
   render.debugMode = obj.value("debugMode", 0);
   render.colorMode = obj.value("colorMode", 0);
+  render.opticalModel = obj.value("opticalModel", render.opticalModel);
+  render.emissionScale = obj.value("emissionScale", render.emissionScale);
+  render.absorptionScale = obj.value("absorptionScale", render.absorptionScale);
   render.colormapIndex = obj.value("colormapIndex", render.colormapIndex);
   render.tfSigmaScale = 1.0f;
   render.tfLogScale = request.logScale;
@@ -477,6 +480,9 @@ int RunVolumeGpuBatchFromJson(const char* path)
     int framesRun = 0;
     double treeBuildSeconds = 0.0;
     try {
+      if (!render.backend || !render.backend->capabilities().volumeRendering) {
+        throw std::runtime_error("selected backend does not support volume rendering");
+      }
       ok = LoadSnapshotForBatch(app, root);
       if (!ok) {
         throw std::runtime_error("failed to load batch snapshot");

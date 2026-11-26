@@ -9,6 +9,9 @@
 #include "app/state/app_state.h"
 #include "app/app_lifecycle.h"
 #include "app/app_frame.h"
+#ifdef PARTICLE_VIS_ENABLE_WEBGPU_BACKEND
+#include "projection/make_2D_projection_map.h"
+#endif
 #include "app/volume_gpu_batch.h"
 #ifdef PARTICLE_VIS_ENABLE_VULKAN_BACKEND
 #include "projection/vulkan_projection_backend.h"
@@ -34,6 +37,9 @@ int main(int argc, char** argv)
     render.backend = std::move(platformBackend);
   }
   InitApplication(app, render);
+#ifdef PARTICLE_VIS_ENABLE_WEBGPU_BACKEND
+  app.services.projectionMap2D->setWebGPUContext(platform.webgpuContext());
+#endif
 #ifdef PARTICLE_VIS_ENABLE_VULKAN_BACKEND
   SetVulkanProjectionContext(platform.vulkanContext());
 #endif

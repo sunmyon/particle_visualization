@@ -81,6 +81,23 @@ brew install vulkan-headers vulkan-loader vulkan-tools molten-vk
 sudo apt install -y libglfw3 libglfw3-dev libglm-dev libhdf5-dev freeglut3-dev mesa-common-dev libglu1-mesa-dev
 ```
 
+### Native WebGPU renderer
+
+Download and extract the release archive for your OS and architecture. The bundled ImGui renderer uses the C API from [wgpu-native v0.19.4.1](https://github.com/gfx-rs/wgpu-native/releases/tag/v0.19.4.1). Keep the extracted SDK available when running the executable.
+
+```bash
+cmake -S . -B build-webgpu -DPARTICLE_VIS_ENABLE_WEBGPU_RENDER_BACKEND=ON \
+  -DPARTICLE_VIS_WGPU_ROOT=/absolute/path/to/extracted/wgpu-native
+cmake --build build-webgpu --target particle_vis
+PARTICLE_VIS_RENDER_BACKEND=webgpu ./build-webgpu/particle_vis
+```
+
+The native WebGPU renderer supports particles and selection highlights, particle LOD, solid and line geometry, velocity arrows, overlays, projection previews, snapshot capture and headless frame streaming. Enable `VOLUME_RENDERING` for adaptive octree ray casting with transfer functions, opacity, emission and absorption. Enable `ISO_CONTOUR` for isosurfaces. The particle and volume frame caches follow the rendering settings.
+
+In **Particle LOD**, select **While interacting** or **Always** to use GPU selection. WebGPU uses the same projected node radius and pixel thresholds as Metal. Increasing **LOD screen threshold [px]** selects coarser representatives. **LOD update rate [Hz]** limits selection refreshes during interaction. Set `PARTICLE_VIS_GPU_PARTICLE_LOD=0` at launch to use the CPU selector.
+
+With the **GPU** checkbox enabled in the projection window, selecting the WebGPU renderer also selects WebGPU for SPH and Voronoi projection. To select the compute backend independently, set `PARTICLE_VIS_PROJECTION_BACKEND=webgpu`. This also works with the standalone batch executable built with `PARTICLE_VIS_BUILD_BATCH=ON`. See the [projection backend guide](docs/projection-gpu-backends.md).
+
 ## Linux Headless Preset
 
 After loading your compiler and MPI modules, configure with the preset:

@@ -13,6 +13,7 @@ struct RenderSceneData;
 struct RgbImage;
 class MetalContext;
 class VulkanContext;
+class WebGPUContext;
 
 struct RenderBackendMemoryInfo {
   bool gpuAvailableKnown = false;
@@ -139,7 +140,8 @@ enum class RenderBackendKind {
   OpenGL,
   Null,
   Vulkan,
-  Metal
+  Metal,
+  WebGPU
 };
 
 RenderBackendKind ParseRenderBackendKind(std::string_view name,
@@ -151,4 +153,5 @@ std::unique_ptr<RenderBackend> CreateOpenGLRenderBackend();
 std::unique_ptr<RenderBackend> CreateNullRenderBackend();
 std::unique_ptr<RenderBackend> CreateVulkanRenderBackend();
 std::unique_ptr<RenderBackend> CreateVulkanRenderBackend(VulkanContext& context);
+std::unique_ptr<RenderBackend> CreateWebGPURenderBackend(WebGPUContext& context);
 std::unique_ptr<RenderBackend> CreateMetalRenderBackend(MetalContext& context);

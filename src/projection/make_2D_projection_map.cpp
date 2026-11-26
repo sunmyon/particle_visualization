@@ -19,6 +19,9 @@
 #include "projection/stellar_luminosity.h"
 #include "projection/opengl_projection_backend.h"
 #include "projection/vulkan_projection_backend.h"
+#ifdef PARTICLE_VIS_ENABLE_WEBGPU_BACKEND
+#include "projection/webgpu_projection_backend.h"
+#endif
 #ifdef PARTICLE_VIS_ENABLE_METAL_BACKEND
 #include "projection/metal_projection_backend.h"
 #endif
@@ -26,6 +29,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cfloat>
+#include <cctype>
 #include <cstdint>
 #include <cstring>
 #include <cstdlib>
@@ -67,6 +71,13 @@ namespace{
 namespace fs = std::filesystem;
 
 ProjectionMapGenerator::ProjectionMapGenerator() = default;
+ProjectionMapGenerator::~ProjectionMapGenerator() = default;
+#ifdef PARTICLE_VIS_ENABLE_WEBGPU_BACKEND
+void ProjectionMapGenerator::setWebGPUContext(WebGPUContext* context)
+{
+  webgpuProjection_ = std::make_unique<WebGPUProjection>(context);
+}
+#endif
 
 namespace {
 inline void HashCombine(std::size_t& seed, std::size_t value)
@@ -496,6 +507,16 @@ RgbImage ProjectionMapGenerator::makeSingleDensityMapImage(SimulationDataset& pa
 
   if (params.dataSource == DataSource::Gas && !insideParticles.empty()) {
     bool projectedOnGpu = false;
+    const char* requested = std::getenv("PARTICLE_VIS_PROJECTION_BACKEND");
+    std::string requestedBackend = requested ? requested : "auto";
+    if (requestedBackend == "auto") {
+      if (const char* renderer = std::getenv("PARTICLE_VIS_RENDER_BACKEND"); renderer && *renderer) {
+        requestedBackend = renderer;
+      }
+    }
+    std::transform(requestedBackend.begin(), requestedBackend.end(), requestedBackend.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    const bool useWebGPU = requestedBackend == "webgpu" || requestedBackend == "wgpu";
     if (params.useGpuProjection) {
       ProjectionGpuMapInput input;
       input.width = map.npixel_x;
@@ -664,20 +685,6 @@ RgbImage ProjectionMapGenerator::makeSingleDensityMapImage(SimulationDataset& pa
       ProjectionGpuMapOutput output;
       bool projectionOk = false;
       std::string projectionBackendUsed;
-      const char* requestedBackendEnv =
-        std::getenv("PARTICLE_VIS_PROJECTION_BACKEND");
-      const char* renderBackendEnv =
-        std::getenv("PARTICLE_VIS_RENDER_BACKEND");
-      std::string requestedBackend =
-        requestedBackendEnv ? requestedBackendEnv : "auto";
-      if (requestedBackend == "auto" && renderBackendEnv &&
-          renderBackendEnv[0] != '\0') {
-        // Keep compute projection aligned with the selected render backend.
-        // If that backend cannot compute this projection, fall back to CPU
-        // rather than silently mixing GPU APIs.
-        requestedBackend = renderBackendEnv;
-      }
-
       const auto tryMetalProjection = [&]() {
 #ifdef PARTICLE_VIS_ENABLE_METAL_BACKEND
         if (params.flagVoronoi) {
@@ -830,18 +837,33 @@ RgbImage ProjectionMapGenerator::makeSingleDensityMapImage(SimulationDataset& pa
         return ok;
       };
 
-      if (requestedBackend == "metal") {
+      const auto tryWebGPUProjection = [&]() {
+#ifdef PARTICLE_VIS_ENABLE_WEBGPU_BACKEND
+        if (!webgpuProjection_) setWebGPUContext(nullptr);
+        projectionBackendUsed = "WebGPU";
+        return webgpuProjection_->run(input, params.flagVoronoi,
+          params.flagVoronoi && params.voronoiMode == ProjectionVoronoiMode::OpacityRendering, output);
+#else
+        return false;
+#endif
+      };
+      if (useWebGPU) {
+        projectionOk = tryWebGPUProjection();
+      } else if (requestedBackend == "metal" || requestedBackend == "mtl") {
         projectionOk = params.flagVoronoi ? tryMetalVoronoiProjection()
                                           : tryMetalProjection();
-      } else if (requestedBackend == "vulkan") {
+      } else if (requestedBackend == "vulkan" || requestedBackend == "vk") {
         projectionOk = tryVulkanProjection();
-      } else if (requestedBackend == "opengl") {
+      } else if (requestedBackend == "opengl" || requestedBackend == "gl") {
         projectionOk = tryOpenGLProjection();
       } else {
         projectionOk = params.flagVoronoi ? tryMetalVoronoiProjection()
                                           : tryMetalProjection();
         if (!projectionOk) {
           projectionOk = tryVulkanProjection();
+        }
+        if (!projectionOk) {
+          projectionOk = tryWebGPUProjection();
         }
         if (!projectionOk) {
           projectionOk = tryOpenGLProjection();

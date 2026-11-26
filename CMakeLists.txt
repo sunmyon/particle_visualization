@@ -82,6 +82,9 @@ option(PARTICLE_VIS_ENABLE_VULKAN_RENDER_BACKEND
 option(PARTICLE_VIS_ENABLE_METAL_RENDER_BACKEND
   "Build the experimental Metal render backend on macOS"
   ON)
+option(PARTICLE_VIS_ENABLE_WEBGPU_RENDER_BACKEND
+  "Build the native WebGPU renderer using wgpu-native v0.19.4.1" OFF)
+set(PARTICLE_VIS_WGPU_ROOT "" CACHE PATH "Extracted wgpu-native v0.19.4.1 release directory")
 option(PARTICLE_VIS_BUILD_VULKAN_PROBE
   "Build the standalone GLFW/Vulkan swapchain probe when Vulkan is available"
   ON)
@@ -613,6 +616,78 @@ if(POWER_SPECTRUM)
     target_link_directories(${PROJECT_NAME} PRIVATE ${FFTW3_LIBRARY_DIRS})
   endif()
   target_link_libraries(${PROJECT_NAME} PRIVATE ${FFTW3_LIBRARIES})
+endif()
+
+if(PARTICLE_VIS_ENABLE_WEBGPU_RENDER_BACKEND OR PARTICLE_VIS_ENABLE_VULKAN_RENDER_BACKEND)
+  target_sources(${PROJECT_NAME} PRIVATE ${SRC_DIR}/render/scene_geometry.cpp)
+endif()
+if(PARTICLE_VIS_ENABLE_WEBGPU_RENDER_BACKEND OR (APPLE AND PARTICLE_VIS_ENABLE_METAL_RENDER_BACKEND))
+  target_sources(${PROJECT_NAME} PRIVATE ${SRC_DIR}/render/scene_overlays.cpp)
+endif()
+
+if(PARTICLE_VIS_ENABLE_WEBGPU_RENDER_BACKEND)
+  # The bundled ImGui renderer uses the 0.19 wgpu-native C ABI.
+  if(NOT EXISTS "${PARTICLE_VIS_WGPU_ROOT}/commit-sha")
+    message(FATAL_ERROR "Set PARTICLE_VIS_WGPU_ROOT to the extracted wgpu-native v0.19.4.1 release.")
+  endif()
+  file(STRINGS "${PARTICLE_VIS_WGPU_ROOT}/commit-sha" _wgpu_version LIMIT_COUNT 1)
+  if(NOT _wgpu_version STREQUAL "v0.19.4.1")
+    message(FATAL_ERROR "wgpu-native v0.19.4.1 required, found ${_wgpu_version}")
+  endif()
+  # The release ships flat headers. ImGui expects <webgpu/webgpu.h>.
+  set(_wgpu_include "${CMAKE_CURRENT_BINARY_DIR}/wgpu_include")
+  foreach(_header webgpu.h wgpu.h)
+    configure_file("${PARTICLE_VIS_WGPU_ROOT}/${_header}"
+                   "${_wgpu_include}/webgpu/${_header}" COPYONLY)
+  endforeach()
+  # Embed the shared scientific kernels so installed binaries do not need a
+  # shader compiler or a checkout at runtime.
+  function(read_webgpu_shader name file)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SRC_DIR}/${file}")
+    file(READ "${SRC_DIR}/${file}" source)
+    set(${name}_shader "${source}" PARENT_SCOPE)
+  endfunction()
+  read_webgpu_shader(particle_lod render/webgpu/particle_lod.wgsl)
+  read_webgpu_shader(volume render/vulkan/shaders/volume.frag)
+  read_webgpu_shader(flood projection/vulkan/shaders/projection_voronoi_jfa.comp)
+  read_webgpu_shader(integrate projection/vulkan/shaders/projection_voronoi_integrate.comp)
+  read_webgpu_shader(opacity projection/vulkan/shaders/projection_voronoi_render.comp)
+  read_webgpu_shader(sph projection/projection_sph.wgsl)
+  configure_file(${SRC_DIR}/render/webgpu/shader_source.h.in
+                 "${_wgpu_include}/webgpu_shader_source.h" @ONLY)
+  add_library(particle_vis_wgpu SHARED IMPORTED)
+  if(WIN32)
+    set_target_properties(particle_vis_wgpu PROPERTIES
+      IMPORTED_IMPLIB "${PARTICLE_VIS_WGPU_ROOT}/wgpu_native.dll.lib"
+      IMPORTED_LOCATION "${PARTICLE_VIS_WGPU_ROOT}/wgpu_native.dll")
+    add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "$<TARGET_FILE:particle_vis_wgpu>" "$<TARGET_FILE_DIR:${PROJECT_NAME}>")
+  else()
+    set_target_properties(particle_vis_wgpu PROPERTIES IMPORTED_LOCATION
+      "${PARTICLE_VIS_WGPU_ROOT}/libwgpu_native${CMAKE_SHARED_LIBRARY_SUFFIX}")
+  endif()
+  target_include_directories(particle_vis_wgpu INTERFACE "${_wgpu_include}")
+  target_link_libraries(${PROJECT_NAME} PRIVATE particle_vis_wgpu)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE
+    PARTICLE_VIS_ENABLE_WEBGPU_BACKEND IMGUI_IMPL_WEBGPU_BACKEND_WGPU)
+  target_sources(${PROJECT_NAME} PRIVATE
+    ${SRC_DIR}/platform/webgpu_context.cpp
+    ${SRC_DIR}/render/webgpu/webgpu_render_backend.cpp
+    ${SRC_DIR}/render/webgpu/webgpu_particle_lod.cpp
+    ${SRC_DIR}/render/webgpu/webgpu_particle_cache.cpp
+    ${SRC_DIR}/render/webgpu/webgpu_scene_renderer.cpp
+    ${SRC_DIR}/render/webgpu/webgpu_volume_renderer.cpp
+    ${SRC_DIR}/projection/webgpu_projection_backend.cpp
+    ${SRC_DIR}/platform/imgui_webgpu_textures.cpp)
+  if(NOT PARTICLE_VIS_HEADLESS_ONLY)
+    target_sources(${PROJECT_NAME} PRIVATE ${SRC_DIR}/platform/webgpu_surface.cpp)
+    if(APPLE)
+      enable_language(OBJCXX)
+      set_source_files_properties(${SRC_DIR}/platform/webgpu_surface.cpp PROPERTIES LANGUAGE OBJCXX)
+      target_link_libraries(${PROJECT_NAME} PRIVATE "-framework QuartzCore" "-framework Cocoa")
+    endif()
+  endif()
 endif()
 
 if(PARTICLE_VIS_ENABLE_VULKAN_RENDER_BACKEND)
@@ -1462,6 +1537,7 @@ if(PARTICLE_VIS_BUILD_BATCH)
     ${SRC_DIR}/data/simulation_block.cpp
     ${SRC_DIR}/data/simulation_block_validation.cpp
     ${SRC_DIR}/data/quantity_catalog_builder.cpp
+    ${SRC_DIR}/FileIO/snapshot_extract.cpp
     ${SRC_DIR}/FileIO/hdf5_reader.cpp
     ${SRC_DIR}/FileIO/snapshot_io_service.cpp
     ${SRC_DIR}/FileIO/snapshot_loader.cpp
@@ -1506,6 +1582,19 @@ if(PARTICLE_VIS_BUILD_BATCH)
   list(REMOVE_DUPLICATES PARTICLE_VIS_BATCH_SOURCES)
 
   add_executable(particle_vis_batch ${PARTICLE_VIS_BATCH_SOURCES})
+  if(PARTICLE_VIS_ENABLE_WEBGPU_RENDER_BACKEND)
+    target_sources(particle_vis_batch PRIVATE
+      ${SRC_DIR}/projection/webgpu_projection_backend.cpp
+      ${SRC_DIR}/platform/webgpu_context.cpp)
+    target_compile_definitions(particle_vis_batch PRIVATE
+      PARTICLE_VIS_ENABLE_WEBGPU_BACKEND PARTICLE_VIS_HEADLESS_ONLY)
+    target_link_libraries(particle_vis_batch PRIVATE particle_vis_wgpu)
+    if(WIN32)
+      add_custom_command(TARGET particle_vis_batch POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+          "$<TARGET_FILE:particle_vis_wgpu>" "$<TARGET_FILE_DIR:particle_vis_batch>")
+    endif()
+  endif()
 
   target_include_directories(particle_vis_batch PRIVATE
     ${SRC_DIR}
@@ -1629,6 +1718,46 @@ if(UNIX)
     COMMAND ${CMAKE_SOURCE_DIR}/scripts/check_include_boundaries.sh
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Checking source include layer boundaries")
+endif()
+
+if(BUILD_TESTING AND PARTICLE_VIS_ENABLE_WEBGPU_RENDER_BACKEND)
+  add_executable(webgpu_render_smoke
+    tests/webgpu_render_smoke.cpp
+    ${SRC_DIR}/render/particle_lod.cpp
+    ${SRC_DIR}/render/scene_geometry.cpp
+    ${SRC_DIR}/platform/imgui_webgpu_textures.cpp
+    ${SRC_DIR}/platform/webgpu_context.cpp
+    ${SRC_DIR}/render/webgpu/webgpu_render_backend.cpp
+    ${SRC_DIR}/render/webgpu/webgpu_particle_lod.cpp
+    ${SRC_DIR}/render/webgpu/webgpu_particle_cache.cpp
+    ${SRC_DIR}/render/webgpu/webgpu_scene_renderer.cpp
+    ${SRC_DIR}/render/webgpu/webgpu_volume_renderer.cpp
+    ${SRC_DIR}/projection/webgpu_projection_backend.cpp
+    ${SRC_DIR}/render/scene_overlays.cpp
+    ${SRC_DIR}/render/particle_label_overlay.cpp
+    ${SRC_DIR}/render/scale_guide_label_overlay.cpp
+    ${SRC_DIR}/render/colormap_defs.cpp
+    ${EXTERNAL_DIR}/imgui/imgui.cpp
+    ${EXTERNAL_DIR}/imgui/imgui_draw.cpp
+    ${EXTERNAL_DIR}/imgui/imgui_widgets.cpp
+    ${EXTERNAL_DIR}/imgui/imgui_tables.cpp)
+  target_compile_definitions(webgpu_render_smoke PRIVATE IMGUI_IMPL_WEBGPU_BACKEND_WGPU PARTICLE_VIS_HEADLESS_ONLY
+    $<$<BOOL:${VOLUME_RENDERING}>:VOLUME_RENDERING> $<$<BOOL:${ISO_CONTOUR}>:ISO_CONTOUR>)
+  target_include_directories(webgpu_render_smoke PRIVATE ${SRC_DIR} ${EXTERNAL_DIR}/imgui ${EXTERNAL_DIR}/imgui/backends)
+  link_glm_headers_to(webgpu_render_smoke)
+  target_link_libraries(webgpu_render_smoke PRIVATE particle_vis_wgpu)
+  if(WIN32)
+    add_custom_command(TARGET webgpu_render_smoke POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "$<TARGET_FILE:particle_vis_wgpu>" "$<TARGET_FILE_DIR:webgpu_render_smoke>")
+  endif()
+  if(APPLE AND PARTICLE_VIS_ENABLE_METAL_RENDER_BACKEND)
+    target_sources(webgpu_render_smoke PRIVATE ${SRC_DIR}/projection/metal_projection_backend.mm)
+    target_compile_definitions(webgpu_render_smoke PRIVATE PARTICLE_VIS_TEST_METAL_PROJECTION)
+    target_link_libraries(webgpu_render_smoke PRIVATE "-framework Metal" "-framework Foundation")
+  endif()
+  add_test(NAME webgpu_render_smoke COMMAND webgpu_render_smoke)
+  set_tests_properties(webgpu_render_smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
 endif()
 
 if(BUILD_TESTING)

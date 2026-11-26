@@ -49,11 +49,11 @@ layout(std430, binding = 2) readonly buffer Labels {
   int labels[];
 };
 
-layout(std430, binding = 3) writeonly buffer OutputRgb {
+layout(std430, binding = 3) buffer OutputRgb {
   float outputRgb[];
 };
 
-layout(std430, binding = 4) writeonly buffer OutputAlpha {
+layout(std430, binding = 4) buffer OutputAlpha {
   float outputAlpha[];
 };
 
@@ -112,7 +112,8 @@ float evalTf(float value)
 
 void main()
 {
-  uint gid = gl_GlobalInvocationID.x;
+  uint gid = gl_GlobalInvocationID.x +
+             gl_GlobalInvocationID.y * gl_NumWorkGroups.x * gl_WorkGroupSize.x;
   uint pixelCount = uniforms.width * uniforms.height;
   if (gid >= pixelCount) {
     return;

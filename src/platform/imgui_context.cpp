@@ -6,6 +6,11 @@
 #include <imgui_impl_opengl3.h>
 #include "implot.h"
 
+#ifdef PARTICLE_VIS_ENABLE_WEBGPU_BACKEND
+#include "platform/webgpu_context.h"
+#include <imgui_impl_wgpu.h>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <filesystem>
@@ -65,6 +70,73 @@ void ConfigureImGuiStyleAndFont()
   style.ItemSpacing.y = std::max(style.ItemSpacing.y, 5.0f);
   style.WindowTitleAlign = ImVec2(0.0f, 0.5f);
 }
+
+#ifdef PARTICLE_VIS_ENABLE_WEBGPU_BACKEND
+class WebGPUImGuiBackend final : public ImGuiBackend {
+public:
+  WebGPUImGuiBackend(NativeWindowHandle window, WebGPUContext& context)
+    : window_(window), context_(context) {}
+
+  bool init() override
+  {
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImPlot::CreateContext();
+    ConfigureImGuiStyleAndFont();
+    ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
+#ifndef PARTICLE_VIS_HEADLESS_ONLY
+    if (window_.valid() &&
+        !ImGui_ImplGlfw_InitForOther(static_cast<GLFWwindow*>(window_.handle), true)) {
+      ImPlot::DestroyContext();
+      ImGui::DestroyContext();
+      return false;
+    }
+#endif
+    ImGui_ImplWGPU_InitInfo info;
+    info.Device = context_.device();
+    info.RenderTargetFormat = context_.format();
+    info.DepthStencilFormat = WGPUTextureFormat_Depth24Plus;
+    return ImGui_ImplWGPU_Init(&info);
+  }
+
+  bool newFrame(int width, int height) override
+  {
+    if (!context_.beginFrame(width, height)) return false;
+    ImGui_ImplWGPU_NewFrame();
+#ifndef PARTICLE_VIS_HEADLESS_ONLY
+    if (window_.valid()) {
+      ImGui_ImplGlfw_NewFrame();
+    } else
+#endif
+    {
+      ImGui::GetIO().DisplaySize = ImVec2(float(width), float(height));
+      ImGui::GetIO().DisplayFramebufferScale = ImVec2(1, 1);
+    }
+    ImGui::NewFrame();
+    return true;
+  }
+
+  void render() override
+  {
+    ImGui::Render();
+    ImGui_ImplWGPU_RenderDrawData(ImGui::GetDrawData(), context_.pass());
+  }
+
+  void shutdown() override
+  {
+    ImGui_ImplWGPU_Shutdown();
+#ifndef PARTICLE_VIS_HEADLESS_ONLY
+    if (window_.valid()) ImGui_ImplGlfw_Shutdown();
+#endif
+    ImPlot::DestroyContext();
+    ImGui::DestroyContext();
+  }
+
+private:
+  NativeWindowHandle window_;
+  WebGPUContext& context_;
+};
+#endif
 
 class HeadlessOpenGLImGuiBackend final : public ImGuiBackend {
 public:
@@ -618,14 +690,23 @@ std::unique_ptr<ImGuiBackend> CreateGlfwMetalImGuiBackend(
 #endif
 }
 
-void InitImGuiContext(std::unique_ptr<ImGuiBackend> backend)
+#ifdef PARTICLE_VIS_ENABLE_WEBGPU_BACKEND
+std::unique_ptr<ImGuiBackend> CreateWebGPUImGuiBackend(
+  NativeWindowHandle window, WebGPUContext& context)
+{
+  return std::make_unique<WebGPUImGuiBackend>(window, context);
+}
+#endif
+
+bool InitImGuiContext(std::unique_ptr<ImGuiBackend> backend)
 {
   ShutdownImGuiContext();
 
   if (!backend || !backend->init()) {
-    return;
+    return false;
   }
   g_backend = std::move(backend);
+  return true;
 }
 
 bool BeginImGuiFrame(int width, int height)

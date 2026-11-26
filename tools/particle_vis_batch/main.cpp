@@ -143,15 +143,32 @@ void ApplyProjectionJson(const json& obj, ProjectionMapParams& params)
   if (obj.contains("selectedAxis")) params.selectedAxis = obj.at("selectedAxis").get<int>();
   if (obj.contains("selectedType")) params.selectedType = obj.at("selectedType").get<int>();
   if (obj.contains("dataSource")) params.dataSource = ParseDataSource(obj.at("dataSource").get<std::string>());
+  if (obj.contains("useGpuProjection")) params.useGpuProjection = obj.at("useGpuProjection").get<bool>();
   if (obj.contains("densityWeight")) params.flagDensityWeight = obj.at("densityWeight").get<bool>();
   if (obj.contains("voronoi")) params.flagVoronoi = obj.at("voronoi").get<bool>();
+  if (obj.contains("voronoiMode")) {
+    const int mode = obj.at("voronoiMode").get<int>();
+    if (mode < 0 || mode > 1) throw std::runtime_error("voronoiMode must be 0 (weighted mean) or 1 (opacity)");
+    params.voronoiMode = static_cast<ProjectionVoronoiMode>(mode);
+  }
+  if (obj.contains("voronoiOpacityVarGas")) params.voronoiOpacityVarGas = ParseQuantity(obj.at("voronoiOpacityVarGas"));
+  if (obj.contains("voronoiTfComponents")) {
+    const auto& components = obj.at("voronoiTfComponents");
+    if (!components.is_array()) throw std::runtime_error("voronoiTfComponents must be an array");
+    params.voronoiTfComponents.clear();
+    for (const auto& c : components) {
+      params.voronoiTfComponents.push_back({c.value("type",0), c.value("center",1.0f), c.value("width",1.0f),
+                                            c.value("amplitude",1.0f), c.value("logDomain",true)});
+    }
+  }
   if (obj.contains("step_z")) params.step_z = obj.at("step_z").get<int>();
   if (obj.contains("logScale")) params.flagLogScale = obj.at("logScale").get<bool>();
   if (obj.contains("autoRange")) params.autoRange = obj.at("autoRange").get<bool>();
   if (obj.contains("rangeMin")) params.range_min = obj.at("rangeMin").get<float>();
   if (obj.contains("rangeMax")) params.range_max = obj.at("rangeMax").get<float>();
   if (obj.contains("showStarParticles")) {
-    params.flagShowStarParticles = obj.at("showStarParticles").get<bool>();
+    const bool show = obj.at("showStarParticles").get<bool>();
+    for (int type = 3; type < 6; ++type) params.starOverlays[0].typeEnabled[type] = show;
   }
   if (obj.contains("showCuboid")) params.flagShowCuboid = obj.at("showCuboid").get<bool>();
   if (obj.contains("specifyZoomRegionByMass")) {
@@ -169,7 +186,7 @@ void ApplyProjectionJson(const json& obj, ProjectionMapParams& params)
     params.flagPlaceScale = obj.at("showSpatialScale").get<bool>();
   }
   if (obj.contains("arrowLenX")) {
-    params.arrowLenX = obj.at("arrowLenX").get<float>();
+    params.scaleBarLength = obj.at("arrowLenX").get<float>();
   }
   if (obj.contains("arrowLabel")) {
     CopyCStr(params.arrowLabelStr,
@@ -476,14 +493,14 @@ void ConvertCameraBatchInputToInternal(CameraContext& camera,
   RefreshCameraDistance(camera);
 }
 
-void ConvertProjectionBatchInputToInternal(ProjectionMapParams& params,
-                                           float worldToRenderScale,
-                                           bool inputIsOriginal)
+void ConvertProjectionBatchInputToData(ProjectionMapParams& params,
+                                       float worldToRenderScale,
+                                       bool inputIsOriginal)
 {
-  if (!inputIsOriginal) return;
+  if (inputIsOriginal) return;
   for (int axis = 0; axis < 3; ++axis) {
-    params.xlen[axis] *= worldToRenderScale;
-    params.xoffset[axis] *= worldToRenderScale;
+    params.xlen[axis] /= worldToRenderScale;
+    params.xoffset[axis] /= worldToRenderScale;
   }
 }
 
@@ -508,15 +525,15 @@ bool RunProjectionMapJob(AppState& app,
   ConvertCameraBatchInputToInternal(camera,
                                     worldToRenderScale,
                                     coordinateInputsAreOriginal);
-  ConvertProjectionBatchInputToInternal(app.runtime.analysisTools.projectionMap.params,
-                                        worldToRenderScale,
-                                        coordinateInputsAreOriginal);
+  ConvertProjectionBatchInputToData(app.runtime.analysisTools.projectionMap.params,
+                                    worldToRenderScale,
+                                    coordinateInputsAreOriginal);
 
   ProjectionFrameExecutionContext frameCtx{
     *app.data.particles,
     *app.services.projectionMap2D,
     app.runtime.quantity.units,
-    app.runtime.settings.normalization.toPhysicalScale()
+    app.runtime.quantity
   };
 
   ProjectionMapRequestState request;
@@ -556,9 +573,9 @@ bool RunProjectionMovieJob(AppState& app,
   ConvertCameraBatchInputToInternal(camera,
                                     worldToRenderScale,
                                     coordinateInputsAreOriginal);
-  ConvertProjectionBatchInputToInternal(app.runtime.analysisTools.projectionMap.params,
-                                        worldToRenderScale,
-                                        coordinateInputsAreOriginal);
+  ConvertProjectionBatchInputToData(app.runtime.analysisTools.projectionMap.params,
+                                    worldToRenderScale,
+                                    coordinateInputsAreOriginal);
 
   auto& request = app.runtime.analysisRequests.projectionMovie;
   if (job.contains("nSnapshots")) request.nSnapshots = job.at("nSnapshots").get<int>();
@@ -591,7 +608,7 @@ bool RunProjectionMovieJob(AppState& app,
       *app.data.particles,
       *app.services.projectionMap2D,
       app.runtime.quantity.units,
-      app.runtime.settings.normalization.toPhysicalScale()
+      app.runtime.quantity
     };
 
     ProjectionMovieExecutionContext movieCtx{
@@ -649,8 +666,7 @@ bool RunRadialProfileJob(AppState& app,
   ExecuteRadialProfileRequest(request,
                               result,
                               app.data.particles->simulationBlock,
-                              camera.cameraTarget,
-                              app.runtime.settings.normalization,
+                              camera.cameraTarget / LoadedSnapshotWorldToRenderScale(app),
                               app.runtime.quantity);
   if (!result.computed || !result.result.valid) {
     std::cerr << "radial profile failed\n";
@@ -689,7 +705,9 @@ bool RunHistogram2DJob(AppState& app,
   request.runRequested = true;
 
   Histogram2DContext ctx;
-  ctx.cameraCenter = &camera.cameraTarget;
+  const glm::vec3 dataCenter = camera.cameraTarget / worldToRenderScale;
+  ctx.dataCenter = &dataCenter;
+  ctx.dataRadius = request.params.cameraRadius / worldToRenderScale;
 
   Histogram2DResultState result;
   ExecuteHistogram2DRequest(request,

@@ -36,6 +36,10 @@ int main()
                  RenderBackendKind::Vulkan,
                "failed to parse Vulkan backend");
 
+  ok &= Expect(ParseRenderBackendKind("WebGPU", RenderBackendKind::Null) ==
+                 RenderBackendKind::WebGPU,
+               "failed to parse WebGPU backend");
+
   #if defined(_WIN32)
   _putenv_s("PARTICLE_VIS_RENDER_BACKEND", "null");
   #else

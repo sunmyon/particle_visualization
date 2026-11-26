@@ -35,6 +35,9 @@ RenderBackendKind ParseRenderBackendKind(std::string_view name,
   if (lower == "metal" || lower == "mtl") {
     return RenderBackendKind::Metal;
   }
+  if (lower == "webgpu" || lower == "wgpu") {
+    return RenderBackendKind::WebGPU;
+  }
   return fallback;
 }
 
@@ -75,6 +78,9 @@ std::unique_ptr<RenderBackend> CreateRenderBackend(RenderBackendKind kind)
                 << std::endl;
       return CreateNullRenderBackend();
     #endif
+    case RenderBackendKind::WebGPU:
+      std::cerr << "WebGPU requires a WebGPU platform context; using null backend.\n";
+      return CreateNullRenderBackend();
     case RenderBackendKind::Metal:
       std::cerr << "Metal render backend needs a Metal platform context; "
                    "using null backend."

@@ -4,6 +4,8 @@
 #include "image/bitmap_font_renderer.h"
 
 #include <cstdint>
+#include <memory>
+
 #include <string>
 
 #include <glm/glm.hpp>
@@ -18,6 +20,8 @@
 #include "projection/metal_projection_backend.h"
 #endif
 
+class WebGPUContext;
+class WebGPUProjection;
 class ImageCanvas;
 struct SimulationBlock;
 class SimulationDataset;
@@ -83,6 +87,9 @@ struct ProjectionParticleSample {
 class ProjectionMapGenerator {
 private:
   BitmapFontRenderer fontRenderer_;
+#ifdef PARTICLE_VIS_ENABLE_WEBGPU_BACKEND
+  std::unique_ptr<WebGPUProjection> webgpuProjection_;
+#endif
 
 #ifdef PARTICLE_VIS_ENABLE_METAL_BACKEND
   struct MetalVoronoiCache {
@@ -215,6 +222,10 @@ public:
   bool selectFontFileByIndex(int index);
   
   ProjectionMapGenerator();
+  ~ProjectionMapGenerator();
+#ifdef PARTICLE_VIS_ENABLE_WEBGPU_BACKEND
+  void setWebGPUContext(WebGPUContext* context);
+#endif
 
   std::vector<glm::vec3> computeCuboidVertices(float *xmin, float *xmax, glm::vec3 center, glm::quat cuboidTransform);
 

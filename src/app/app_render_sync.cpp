@@ -105,6 +105,7 @@ static ParticleRenderBuildResult UpdateParticleRenderSceneData(const ParticleRen
       rs.scene.particleLodOrderedParticles.clear();
       rs.scene.particleLodProxy.clear();
       rs.scene.particleLodStressProxy.clear();
+      ++rs.scene.particleLodTreeVersion;
       ++rs.scene.particleLodVersion;
     }
     rs.scene.particleLodSettings = scheduling.particleLod;
@@ -133,6 +134,7 @@ static ParticleRenderBuildResult UpdateParticleRenderSceneData(const ParticleRen
     BuildParticleLodOrderedParticles(rs.scene.particles,
                                      rs.scene.particleLod,
                                      rs.scene.particleLodOrderedParticles);
+    ++rs.scene.particleLodTreeVersion;
   }
 
   if (lodFocusMoved) {
